@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
+  BookCopy,
   CheckCircle2,
   Edit3,
   Hash,
   ImagePlus,
+  Images,
   Loader2,
   Plus,
   Trash2,
@@ -13,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useLanguage } from '../../context/LanguageContext';
 import {
   batchCreatePages,
@@ -35,13 +39,11 @@ import {
 } from '../../utils/slugify';
 
 export default function PagesManagerPage() {
-  const { t, lang } = useLanguage();
+  const { t, lang, isRtl } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const selectedBookId = searchParams.get('bookId') || '';
   const [books, setBooks] = useState([]);
-  const [selectedBookId, setSelectedBookId] = useState(
-    searchParams.get('bookId') || ''
-  );
   const [pages, setPages] = useState([]);
   const [loadingBooks, setLoadingBooks] = useState(true);
   const [loadingPages, setLoadingPages] = useState(false);
@@ -68,31 +70,24 @@ export default function PagesManagerPage() {
     [books, selectedBookId]
   );
 
-  useEffect(() => {
-    let active = true;
-    async function init() {
-      if (!isFirebaseConfigured) {
-        if (active) setLoadingBooks(false);
-        return;
-      }
-      try {
-        const list = await getAllBooks();
-        if (!active) return;
-        setBooks(list);
-        if (!selectedBookId && list.length > 0) {
-          setSelectedBookId(list[0].id);
-        }
-      } catch (err) {
-        toast.error(err.message || 'Failed to load books');
-      } finally {
-        if (active) setLoadingBooks(false);
-      }
+  const loadBooksList = useCallback(async () => {
+    if (!isFirebaseConfigured) {
+      setLoadingBooks(false);
+      return;
     }
-    init();
-    return () => {
-      active = false;
-    };
-  }, [selectedBookId]);
+    try {
+      const list = await getAllBooks();
+      setBooks(list);
+    } catch (err) {
+      toast.error(err.message || 'Failed to load books');
+    } finally {
+      setLoadingBooks(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadBooksList();
+  }, [loadBooksList]);
 
   const loadPages = useCallback(async (bookId) => {
     if (!bookId || !isFirebaseConfigured) {
@@ -103,6 +98,9 @@ export default function PagesManagerPage() {
     try {
       const list = await getBookPages(bookId);
       setPages(list);
+      setBooks((prev) =>
+        prev.map((b) => (b.id === bookId ? { ...b, pageCount: list.length } : b))
+      );
     } catch (err) {
       toast.error(err.message || 'Failed to load pages');
     } finally {
@@ -113,11 +111,19 @@ export default function PagesManagerPage() {
   useEffect(() => {
     if (selectedBookId) {
       loadPages(selectedBookId);
-      if (searchParams.get('bookId') !== selectedBookId) {
-        setSearchParams({ bookId: selectedBookId }, { replace: true });
-      }
+    } else {
+      setPages([]);
+      setUploadQueue([]);
     }
-  }, [selectedBookId, loadPages, searchParams, setSearchParams]);
+  }, [selectedBookId, loadPages]);
+
+  const selectBook = (bookId) => {
+    if (bookId) {
+      setSearchParams({ bookId });
+    } else {
+      setSearchParams({});
+    }
+  };
 
   const handleSelectFiles = (fileList) => {
     const imageFiles = Array.from(fileList || []).filter((f) =>
@@ -373,34 +379,52 @@ export default function PagesManagerPage() {
     }
   };
 
+  const BackArrow = isRtl ? ArrowRight : ArrowLeft;
+
   return (
     <div className="space-y-6">
       {/* Header & Book Selector */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">{t.navPages}</h1>
+          {selectedBook && (
+            <button
+              type="button"
+              onClick={() => selectBook('')}
+              className="mb-2 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-2xs transition hover:bg-slate-50"
+            >
+              <BackArrow className="h-3.5 w-3.5 text-indigo-600" />
+              <span>{lang === 'ar' ? 'جميع الكتب' : 'All Books'}</span>
+            </button>
+          )}
+          <h1 className="text-2xl font-extrabold text-slate-900">
+            {selectedBook ? selectedBook.title : t.navPages}
+          </h1>
           <p className="mt-1 text-sm text-slate-500">
-            {lang === 'ar'
-              ? 'اختر الكتاب ثم ارفع الصفحات جماعياً أو فردياً عبر ImageKit.'
-              : 'Select a book to upload and organize colored reference pages via ImageKit.'}
+            {selectedBook
+              ? lang === 'ar'
+                ? 'ارفع صفحات هذا الكتاب جماعياً أو فردياً وقم بترتيبها.'
+                : 'Upload, edit, and reorder artwork pages for this book.'
+              : lang === 'ar'
+                ? 'اختر الكتاب الذي تريد إدارة صفحاته وصوره.'
+                : 'Select a book below to manage its artwork pages.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <select
-            value={selectedBookId}
-            disabled={loadingBooks}
-            onChange={(e) => setSelectedBookId(e.target.value)}
-            className="min-w-[220px] rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-800 shadow-2xs outline-hidden focus:border-indigo-500"
-          >
-            {books.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.title} ({b.pageCount || 0})
-              </option>
-            ))}
-          </select>
+        {selectedBook && (
+          <div className="flex flex-wrap items-center gap-3">
+            <select
+              value={selectedBookId}
+              disabled={loadingBooks}
+              onChange={(e) => selectBook(e.target.value)}
+              className="min-w-[200px] rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-800 shadow-2xs outline-hidden focus:border-indigo-500"
+            >
+              {books.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.title} ({b.pageCount || 0})
+                </option>
+              ))}
+            </select>
 
-          {selectedBook && (
             <button
               type="button"
               onClick={() => openSingleModal(null)}
@@ -409,13 +433,80 @@ export default function PagesManagerPage() {
               <Plus className="h-4 w-4" />
               <span>{t.addSinglePage}</span>
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
-      {!selectedBook && !loadingBooks ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          {t.noBooksYet}
+      {loadingBooks ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="h-56 rounded-2xl skeleton-shimmer" />
+          ))}
+        </div>
+      ) : books.length === 0 ? (
+        <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-12 text-center">
+          <BookCopy className="mx-auto h-10 w-10 text-slate-300" />
+          <p className="mt-3 text-sm font-bold text-slate-600">{t.noBooksYet}</p>
+          <Link
+            to="/admin/books?new=1"
+            className="mt-4 inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{t.addNewBook}</span>
+          </Link>
+        </div>
+      ) : !selectedBook ? (
+        /* Books Picker Grid */
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {books.map((book) => (
+            <button
+              key={book.id}
+              type="button"
+              onClick={() => selectBook(book.id)}
+              className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-start shadow-2xs transition hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md"
+            >
+              <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100">
+                {book.coverUrl ? (
+                  <img
+                    src={buildImageKitUrl(book.coverUrl, { width: 520, quality: 80 })}
+                    alt={book.title}
+                    className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-slate-300">
+                    <BookCopy className="h-12 w-12" />
+                  </div>
+                )}
+                <span
+                  className={`absolute top-3 start-3 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    book.isPublished
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-800/80 text-white'
+                  }`}
+                >
+                  {book.isPublished ? t.published : t.draft}
+                </span>
+                <span className="absolute bottom-3 end-3 rounded-full bg-slate-900/75 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-xs">
+                  {t.pagesCount(book.pageCount || 0)}
+                </span>
+              </div>
+
+              <div className="flex w-full items-center justify-between gap-3 p-4">
+                <div className="min-w-0">
+                  <h2 className="truncate text-base font-extrabold text-slate-900 group-hover:text-indigo-700">
+                    {book.title}
+                  </h2>
+                  <p className="mt-0.5 truncate font-mono text-xs text-slate-400" dir="ltr">
+                    /{book.slug}
+                  </p>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700 group-hover:bg-indigo-600 group-hover:text-white">
+                  <Images className="h-3.5 w-3.5" />
+                  <span>{t.managePages}</span>
+                </span>
+              </div>
+            </button>
+          ))}
         </div>
       ) : (
         <>
