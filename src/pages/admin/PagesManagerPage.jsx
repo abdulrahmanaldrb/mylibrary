@@ -12,6 +12,8 @@ import {
   ImagePlus,
   Images,
   Loader2,
+  Palette,
+  PenTool,
   Plus,
   Search,
   Trash2,
@@ -20,6 +22,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Link, useSearchParams } from 'react-router-dom';
+import UncoloredBookTools from '../../components/admin/UncoloredBookTools';
 import { useLanguage } from '../../context/LanguageContext';
 import {
   batchCreatePages,
@@ -46,6 +49,7 @@ export default function PagesManagerPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const selectedBookId = searchParams.get('bookId') || '';
+  const [activeTab, setActiveTab] = useState('colored'); // 'colored' | 'uncolored'
   const [books, setBooks] = useState([]);
   const [pages, setPages] = useState([]);
   const [loadingBooks, setLoadingBooks] = useState(true);
@@ -107,33 +111,43 @@ export default function PagesManagerPage() {
     loadBooksList();
   }, [loadBooksList]);
 
-  const loadPages = useCallback(async (bookId) => {
-    if (!bookId || !isFirebaseConfigured) {
-      setPages([]);
-      return;
-    }
-    setLoadingPages(true);
-    try {
-      const list = await getBookPages(bookId);
-      setPages(list);
-      setBooks((prev) =>
-        prev.map((b) => (b.id === bookId ? { ...b, pageCount: list.length } : b))
-      );
-    } catch (err) {
-      toast.error(err.message || 'Failed to load pages');
-    } finally {
-      setLoadingPages(false);
-    }
-  }, []);
+  const loadPages = useCallback(
+    async (bookId, variant = activeTab) => {
+      if (!bookId || !isFirebaseConfigured) {
+        setPages([]);
+        return;
+      }
+      setLoadingPages(true);
+      try {
+        const list = await getBookPages(bookId, variant);
+        setPages(list);
+        const countField =
+          variant === 'uncolored' ? 'uncoloredPageCount' : 'pageCount';
+        setBooks((prev) =>
+          prev.map((b) =>
+            b.id === bookId ? { ...b, [countField]: list.length } : b
+          )
+        );
+      } catch (err) {
+        toast.error(err.message || 'Failed to load pages');
+      } finally {
+        setLoadingPages(false);
+      }
+    },
+    [activeTab]
+  );
 
   useEffect(() => {
     if (selectedBookId) {
-      loadPages(selectedBookId);
+      loadPages(selectedBookId, activeTab);
+      setSelectedPageIds([]);
+      setUploadQueue([]);
     } else {
       setPages([]);
       setUploadQueue([]);
+      setSelectedPageIds([]);
     }
-  }, [selectedBookId, loadPages]);
+  }, [selectedBookId, activeTab, loadPages]);
 
   const selectBook = (bookId) => {
     if (bookId) {
@@ -216,9 +230,10 @@ export default function PagesManagerPage() {
       );
 
       try {
+        const folderSub = activeTab === 'uncolored' ? 'uncolored-pages' : 'pages';
         const uploaded = await uploadToImageKit({
           file: item.file,
-          folder: buildImageKitFolder(selectedBook.slug, 'pages'),
+          folder: buildImageKitFolder(selectedBook.slug, folderSub),
           onProgress: (pct) => {
             setUploadQueue((prev) =>
               prev.map((q) => (q.id === item.id ? { ...q, progress: pct } : q))
@@ -252,13 +267,13 @@ export default function PagesManagerPage() {
 
     if (createdPages.length > 0) {
       try {
-        await batchCreatePages(selectedBook.id, createdPages);
+        await batchCreatePages(selectedBook.id, createdPages, activeTab);
         toast.success(
           lang === 'ar'
             ? `تم رفع وحفظ ${createdPages.length} صفحة بنجاح`
             : `Uploaded and saved ${createdPages.length} pages`
         );
-        await loadPages(selectedBook.id);
+        await loadPages(selectedBook.id, activeTab);
         setUploadQueue((prev) => prev.filter((q) => q.status !== 'done'));
       } catch (err) {
         toast.error(err.message || 'Failed to save uploaded pages to Firestore');
@@ -303,9 +318,10 @@ export default function PagesManagerPage() {
     if (!file || !selectedBook) return;
     setSingleUploading(true);
     try {
+      const folderSub = activeTab === 'uncolored' ? 'uncolored-pages' : 'pages';
       const uploaded = await uploadToImageKit({
         file,
-        folder: buildImageKitFolder(selectedBook.slug, 'pages'),
+        folder: buildImageKitFolder(selectedBook.slug, folderSub),
       });
       setPageForm((prev) => ({
         ...prev,
@@ -343,11 +359,12 @@ export default function PagesManagerPage() {
           imageUrl: pageForm.imageUrl.trim(),
           imageFileId: pageForm.imageFileId,
         },
-        editingPage?.id || null
+        editingPage?.id || null,
+        activeTab
       );
       toast.success(lang === 'ar' ? 'تم حفظ الصفحة' : 'Page saved');
       setPageModalOpen(false);
-      await loadPages(selectedBook.id);
+      await loadPages(selectedBook.id, activeTab);
     } catch (err) {
       toast.error(err.message || 'Failed to save page');
     } finally {
@@ -367,20 +384,20 @@ export default function PagesManagerPage() {
     setPages(renumbered);
 
     try {
-      await reorderPages(selectedBook.id, renumbered);
+      await reorderPages(selectedBook.id, renumbered, activeTab);
       toast.success(lang === 'ar' ? 'تم إعادة ترتيب الصفحات' : 'Pages reordered');
     } catch (err) {
       toast.error(err.message || 'Reorder failed');
-      loadPages(selectedBook.id);
+      loadPages(selectedBook.id, activeTab);
     }
   };
 
   const handleAutoRenumber = async () => {
     if (!selectedBook || pages.length === 0) return;
     try {
-      await reorderPages(selectedBook.id, pages);
+      await reorderPages(selectedBook.id, pages, activeTab);
       toast.success(lang === 'ar' ? 'تم ترقيم الصفحات من 1 إلى ' + pages.length : 'Pages renumbered');
-      await loadPages(selectedBook.id);
+      await loadPages(selectedBook.id, activeTab);
     } catch (err) {
       toast.error(err.message || 'Auto-renumber failed');
     }
@@ -389,10 +406,10 @@ export default function PagesManagerPage() {
   const handleDeletePage = async (page) => {
     if (!selectedBook) return;
     try {
-      await deletePage(selectedBook.id, page.id);
+      await deletePage(selectedBook.id, page.id, activeTab);
       setSelectedPageIds((prev) => prev.filter((id) => id !== page.id));
       toast.success(lang === 'ar' ? 'تم حذف الصفحة' : 'Page deleted');
-      await loadPages(selectedBook.id);
+      await loadPages(selectedBook.id, activeTab);
     } catch (err) {
       toast.error(err.message || 'Delete failed');
     }
@@ -410,14 +427,14 @@ export default function PagesManagerPage() {
     if (!selectedBook || selectedPageIds.length === 0) return;
     setBulkDeleting(true);
     try {
-      await batchDeletePages(selectedBook.id, selectedPageIds);
+      await batchDeletePages(selectedBook.id, selectedPageIds, activeTab);
       toast.success(
         lang === 'ar'
           ? `تم حذف ${selectedPageIds.length} صفحة`
           : `Deleted ${selectedPageIds.length} pages`
       );
       setSelectedPageIds([]);
-      await loadPages(selectedBook.id);
+      await loadPages(selectedBook.id, activeTab);
     } catch (err) {
       toast.error(err.message || 'Bulk delete failed');
     } finally {
@@ -430,7 +447,7 @@ export default function PagesManagerPage() {
   return (
     <div className="space-y-6">
       {/* Header & Book Selector */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="no-print flex flex-wrap items-end justify-between gap-4">
         <div>
           {selectedBook && (
             <button
@@ -556,6 +573,46 @@ export default function PagesManagerPage() {
         </div>
       ) : (
         <>
+          {/* Colored Showcase vs Uncolored Original Book Tabs */}
+          <div className="no-print flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setActiveTab('colored')}
+              className={`inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold transition sm:flex-none ${
+                activeTab === 'colored'
+                  ? 'bg-gradient-to-r from-orange-500 to-rose-500 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Palette className="h-4 w-4" />
+              <span>{t.coloredTabTitle}</span>
+              <span className="rounded-full bg-black/15 px-2 py-0.5 text-[10px]">
+                {selectedBook.pageCount || 0}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('uncolored')}
+              className={`inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold transition sm:flex-none ${
+                activeTab === 'uncolored'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <PenTool className="h-4 w-4" />
+              <span>{t.uncoloredTabTitle}</span>
+              <span className="rounded-full bg-black/15 px-2 py-0.5 text-[10px]">
+                {selectedBook.uncoloredPageCount || 0}
+              </span>
+            </button>
+          </div>
+
+          {/* Uncolored Commercial Book Tools (PDF Upload, ZIP, Print Book + QR) */}
+          {activeTab === 'uncolored' && (
+            <UncoloredBookTools book={selectedBook} pages={pages} />
+          )}
+
           {/* Drag-and-Drop Bulk Upload Dropzone */}
           <div
             onDragOver={(e) => {
@@ -568,7 +625,7 @@ export default function PagesManagerPage() {
               setDragActive(false);
               handleSelectFiles(e.dataTransfer.files);
             }}
-            className={`rounded-2xl border-2 border-dashed p-6 text-center transition sm:p-8 ${
+            className={`no-print rounded-2xl border-2 border-dashed p-6 text-center transition sm:p-8 ${
               dragActive
                 ? 'border-indigo-500 bg-indigo-50/70'
                 : 'border-slate-300 bg-white hover:border-indigo-300'
@@ -599,7 +656,7 @@ export default function PagesManagerPage() {
 
           {/* Staged Bulk Queue */}
           {uploadQueue.length > 0 && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+            <div className="no-print rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h3 className="text-sm font-extrabold text-slate-900">
                   {lang === 'ar'
@@ -709,10 +766,13 @@ export default function PagesManagerPage() {
           )}
 
           {/* Existing Pages List */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+          <div className="no-print rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-sm font-extrabold text-slate-900">
-                {selectedBook?.title} — {t.pagesCount(pages.length)}
+                {selectedBook?.title} —{' '}
+                {activeTab === 'uncolored'
+                  ? t.uncoloredPagesCount(pages.length)
+                  : t.pagesCount(pages.length)}
               </h3>
               {pages.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
@@ -844,14 +904,16 @@ export default function PagesManagerPage() {
                         </div>
 
                         <div className="flex items-center gap-1">
-                          <Link
-                            to={`/view?book=${encodeURIComponent(selectedBook.slug)}&page=${page.pageNumber}`}
-                            target="_blank"
-                            title={t.openInViewer}
-                            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </Link>
+                          {activeTab === 'colored' && (
+                            <Link
+                              to={`/view?book=${encodeURIComponent(selectedBook.slug)}&page=${page.pageNumber}`}
+                              target="_blank"
+                              title={t.openInViewer}
+                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </Link>
+                          )}
                           <button
                             type="button"
                             onClick={() => openSingleModal(page)}

@@ -165,6 +165,11 @@ export default function CatalogHomePage() {
                           {t.pagesCount(book.pageCount)}
                         </span>
                       )}
+                      {book.price && (
+                        <span className="absolute top-3 end-3 rounded-full bg-emerald-600 px-3 py-1 text-xs font-extrabold text-white shadow-sm">
+                          {book.price}
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex flex-1 flex-col p-5">

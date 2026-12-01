@@ -11,7 +11,7 @@ service cloud.firestore {
     //
     // Collection: books
     // Document ID: {bookId}
-    // Fields (all required):
+    // Required fields:
     //   - title: string (1..200 chars) - Book display title
     //   - slug: string (1..120 chars, ^[a-z0-9]+(-[a-z0-9]+)*$) - URL-friendly slug
     //   - description: string (0..2000 chars) - Book description
@@ -26,6 +26,9 @@ service cloud.firestore {
     //   - pageCount: int (>= 0) - Total page count
     //   - createdAt: timestamp (IMMUTABLE on update) - Creation timestamp
     //   - updatedAt: timestamp - Last update timestamp
+    // Optional fields:
+    //   - price: string (0..60 chars) - Commercial display price
+    //   - uncoloredPageCount: int (>= 0) - Total commercial uncolored page count
     //
     // Subcollection: books/{bookId}/pages
     // Document ID: {pageId}
@@ -34,6 +37,19 @@ service cloud.firestore {
     //   - title: string (0..200 chars) - Page title
     //   - imageUrl: string (1..1000 chars, http(s) URL) - Coloring page image URL
     //   - imageFileId: string (0..200 chars) - Storage/ImageKit page file identifier
+    //   - updatedAt: timestamp - Last update timestamp
+    //
+    // Subcollection: books/{bookId}/uncoloredPages (Admin-only)
+    // Document ID: {pageId}
+    // Fields (all required):
+    //   - Same schema as books/{bookId}/pages
+    //
+    // Subcollection: books/{bookId}/private (Admin-only)
+    // Document ID: {docId} (e.g., assets)
+    // Fields (all required):
+    //   - uncoloredPdfUrl: string (0..1000 chars, empty or http(s) URL) - Paid uncolored full PDF URL
+    //   - uncoloredPdfFileId: string (0..200 chars) - Storage/ImageKit PDF file identifier
+    //   - uncoloredPdfName: string (0..250 chars) - Original PDF file name
     //   - updatedAt: timestamp - Last update timestamp
     //
     // ===============================================================
@@ -109,7 +125,7 @@ service cloud.firestore {
     // ===============================================================
 
     function isValidBook(data) {
-      let fields = [
+      let requiredFields = [
         'title',
         'slug',
         'description',
@@ -126,8 +142,27 @@ service cloud.firestore {
         'updatedAt'
       ];
 
-      return hasOnlyAllowedFields(fields) &&
-             hasRequiredFields(fields) &&
+      let allFields = [
+        'title',
+        'slug',
+        'description',
+        'coverUrl',
+        'coverFileId',
+        'ctaText',
+        'ctaUrl',
+        'isPublished',
+        'showInPromotions',
+        'allowPageNav',
+        'order',
+        'pageCount',
+        'createdAt',
+        'updatedAt',
+        'price',
+        'uncoloredPageCount'
+      ];
+
+      return hasOnlyAllowedFields(allFields) &&
+             hasRequiredFields(requiredFields) &&
              validStringLength(data.title, 1, 200) &&
              isValidSlug(data.slug) &&
              validStringLength(data.description, 0, 2000) &&
@@ -143,7 +178,9 @@ service cloud.firestore {
              data.order is number && data.order >= 0 &&
              data.pageCount is int && data.pageCount >= 0 &&
              data.createdAt is timestamp &&
-             data.updatedAt is timestamp;
+             data.updatedAt is timestamp &&
+             (!('price' in data) || validStringLength(data.price, 0, 60)) &&
+             (!('uncoloredPageCount' in data) || (data.uncoloredPageCount is int && data.uncoloredPageCount >= 0));
     }
 
     function isValidPage(data) {
@@ -162,6 +199,23 @@ service cloud.firestore {
              validStringLength(data.imageUrl, 1, 1000) &&
              isValidUrl(data.imageUrl) &&
              validStringLength(data.imageFileId, 0, 200) &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateAsset(data) {
+      let fields = [
+        'uncoloredPdfUrl',
+        'uncoloredPdfFileId',
+        'uncoloredPdfName',
+        'updatedAt'
+      ];
+
+      return hasOnlyAllowedFields(fields) &&
+             hasRequiredFields(fields) &&
+             validStringLength(data.uncoloredPdfUrl, 0, 1000) &&
+             (data.uncoloredPdfUrl == '' || isValidUrl(data.uncoloredPdfUrl)) &&
+             validStringLength(data.uncoloredPdfFileId, 0, 200) &&
+             validStringLength(data.uncoloredPdfName, 0, 250) &&
              data.updatedAt is timestamp;
     }
 
@@ -191,6 +245,36 @@ service cloud.firestore {
                          existsAfter(/databases/$(database)/documents/books/$(bookId));
         allow update: if isAdmin() &&
                          isValidPage(request.resource.data) &&
+                         existsAfter(/databases/$(database)/documents/books/$(bookId));
+        allow delete: if isAdmin();
+      }
+
+      match /uncoloredPages/{pageId} {
+        // Admin-only commercial uncolored pages (public visitors must never read)
+        allow read: if isAdmin();
+
+        // Only authenticated admins can create, update, or delete uncolored pages
+        // existsAfter ensures uncolored pages cannot be orphaned without a parent book (supports batches)
+        allow create: if isAdmin() &&
+                         isValidPage(request.resource.data) &&
+                         existsAfter(/databases/$(database)/documents/books/$(bookId));
+        allow update: if isAdmin() &&
+                         isValidPage(request.resource.data) &&
+                         existsAfter(/databases/$(database)/documents/books/$(bookId));
+        allow delete: if isAdmin();
+      }
+
+      match /private/{docId} {
+        // Admin-only private commercial assets (e.g., private/assets storing paid uncolored PDF)
+        allow read: if isAdmin();
+
+        // Only authenticated admins can create, update, or delete private asset documents
+        // existsAfter ensures private asset docs cannot be orphaned without a parent book (supports batches)
+        allow create: if isAdmin() &&
+                         isValidPrivateAsset(request.resource.data) &&
+                         existsAfter(/databases/$(database)/documents/books/$(bookId));
+        allow update: if isAdmin() &&
+                         isValidPrivateAsset(request.resource.data) &&
                          existsAfter(/databases/$(database)/documents/books/$(bookId));
         allow delete: if isAdmin();
       }

@@ -13,6 +13,7 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   where,
   writeBatch,
@@ -119,14 +120,23 @@ export async function getPageByNumber(bookId, pageNumber) {
   return mapDoc(snap.docs[0]);
 }
 
+function getPageVariantConfig(variant = 'colored') {
+  if (variant === 'uncolored') {
+    return { subcol: 'uncoloredPages', countField: 'uncoloredPageCount' };
+  }
+  return { subcol: 'pages', countField: 'pageCount' };
+}
+
 /**
- * Fetches all pages for a book sorted by `pageNumber` ascending.
+ * Fetches all pages (colored or uncolored) for a book sorted by `pageNumber` ascending.
  * @param {string} bookId
+ * @param {'colored' | 'uncolored'} [variant]
  */
-export async function getBookPages(bookId) {
+export async function getBookPages(bookId, variant = 'colored') {
   const database = requireDb();
+  const { subcol } = getPageVariantConfig(variant);
   const q = query(
-    collection(database, 'books', bookId, 'pages'),
+    collection(database, 'books', bookId, subcol),
     orderBy('pageNumber', 'asc')
   );
   const snap = await getDocs(q);
@@ -198,8 +208,10 @@ export async function createBook(data) {
     isPublished: Boolean(data.isPublished),
     showInPromotions: Boolean(data.showInPromotions),
     allowPageNav: Boolean(data.allowPageNav),
+    price: String(data.price || '').trim(),
     order: Number.isFinite(Number(data.order)) ? Number(data.order) : 0,
     pageCount: 0,
+    uncoloredPageCount: 0,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -250,38 +262,82 @@ export async function reorderBooks(orderedBooks) {
 }
 
 /**
- * Deletes a book and all documents inside its `pages` subcollection.
+ * Deletes all documents in a subcollection in batches.
+ */
+async function deleteSubcollectionDocs(bookId, subcollectionName) {
+  const database = requireDb();
+  const snap = await getDocs(collection(database, 'books', bookId, subcollectionName));
+  const chunkSize = 400;
+  for (let i = 0; i < snap.docs.length; i += chunkSize) {
+    const batch = writeBatch(database);
+    snap.docs.slice(i, i + chunkSize).forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  }
+}
+
+/**
+ * Deletes a book and all documents inside its `pages`, `uncoloredPages`, and `private` subcollections.
  * @param {string} bookId
  */
 export async function deleteBook(bookId) {
   const database = requireDb();
-  const pagesSnap = await getDocs(collection(database, 'books', bookId, 'pages'));
-
-  // Firestore batches support up to 500 operations
-  const chunkSize = 400;
-  for (let i = 0; i < pagesSnap.docs.length; i += chunkSize) {
-    const batch = writeBatch(database);
-    const chunk = pagesSnap.docs.slice(i, i + chunkSize);
-    chunk.forEach((pageDoc) => batch.delete(pageDoc.ref));
-    await batch.commit();
-  }
-
+  await Promise.all([
+    deleteSubcollectionDocs(bookId, 'pages'),
+    deleteSubcollectionDocs(bookId, 'uncoloredPages'),
+    deleteSubcollectionDocs(bookId, 'private'),
+  ]);
   await deleteDoc(doc(database, 'books', bookId));
 }
 
 /* ============================================================================
- * ADMIN PAGES CRUD
+ * ADMIN PRIVATE BOOK ASSETS (Uncolored Full PDF for Sale)
  * ========================================================================== */
 
 /**
- * Creates or updates a single page inside `books/{bookId}/pages`
- * and keeps `books/{bookId}.pageCount` in sync.
+ * Fetches admin-only private commercial assets (`books/{bookId}/private/assets`).
+ * @param {string} bookId
+ */
+export async function getBookPrivateAssets(bookId) {
+  const database = requireDb();
+  const snap = await getDoc(doc(database, 'books', bookId, 'private', 'assets'));
+  return snap.exists() ? snap.data() : null;
+}
+
+/**
+ * Saves admin-only commercial uncolored PDF metadata in `books/{bookId}/private/assets`.
+ * @param {string} bookId
+ * @param {{ uncoloredPdfUrl?: string, uncoloredPdfFileId?: string, uncoloredPdfName?: string }} assets
+ */
+export async function saveBookPrivateAssets(bookId, assets) {
+  const database = requireDb();
+  await setDoc(doc(database, 'books', bookId, 'private', 'assets'), {
+    uncoloredPdfUrl: String(assets.uncoloredPdfUrl || '').trim(),
+    uncoloredPdfFileId: String(assets.uncoloredPdfFileId || '').trim(),
+    uncoloredPdfName: String(assets.uncoloredPdfName || '').trim(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+/* ============================================================================
+ * ADMIN PAGES CRUD (Colored Showcase & Uncolored Commercial Pages)
+ * ========================================================================== */
+
+/**
+ * Creates or updates a single page inside `books/{bookId}/{pages|uncoloredPages}`
+ * and keeps the matching book page count in sync.
  * @param {string} bookId
  * @param {{ pageNumber: number, title: string, imageUrl: string, imageFileId?: string }} pageData
- * @param {string} [existingPageId]
+ * @param {string | null} [existingPageId]
+ * @param {'colored' | 'uncolored'} [variant]
  */
-export async function savePage(bookId, pageData, existingPageId = null) {
+export async function savePage(
+  bookId,
+  pageData,
+  existingPageId = null,
+  variant = 'colored'
+) {
   const database = requireDb();
+  const { subcol, countField } = getPageVariantConfig(variant);
   const payload = {
     pageNumber: Number(pageData.pageNumber),
     title: String(pageData.title || '').trim(),
@@ -293,7 +349,7 @@ export async function savePage(bookId, pageData, existingPageId = null) {
   const bookRef = doc(database, 'books', bookId);
 
   if (existingPageId) {
-    const pageRef = doc(database, 'books', bookId, 'pages', existingPageId);
+    const pageRef = doc(database, 'books', bookId, subcol, existingPageId);
     const batch = writeBatch(database);
     batch.update(pageRef, payload);
     batch.update(bookRef, { updatedAt: serverTimestamp() });
@@ -301,11 +357,11 @@ export async function savePage(bookId, pageData, existingPageId = null) {
     return existingPageId;
   }
 
-  const newPageRef = doc(collection(database, 'books', bookId, 'pages'));
+  const newPageRef = doc(collection(database, 'books', bookId, subcol));
   const batch = writeBatch(database);
   batch.set(newPageRef, payload);
   batch.update(bookRef, {
-    pageCount: increment(1),
+    [countField]: increment(1),
     updatedAt: serverTimestamp(),
   });
   await batch.commit();
@@ -316,10 +372,12 @@ export async function savePage(bookId, pageData, existingPageId = null) {
  * Batch-creates multiple pages after a bulk ImageKit upload.
  * @param {string} bookId
  * @param {Array<{ pageNumber: number, title: string, imageUrl: string, imageFileId?: string }>} pages
+ * @param {'colored' | 'uncolored'} [variant]
  */
-export async function batchCreatePages(bookId, pages) {
+export async function batchCreatePages(bookId, pages, variant = 'colored') {
   const database = requireDb();
   if (!pages.length) return;
+  const { subcol, countField } = getPageVariantConfig(variant);
 
   const bookRef = doc(database, 'books', bookId);
   const chunkSize = 400;
@@ -329,7 +387,7 @@ export async function batchCreatePages(bookId, pages) {
     const batch = writeBatch(database);
 
     chunk.forEach((p) => {
-      const pageRef = doc(collection(database, 'books', bookId, 'pages'));
+      const pageRef = doc(collection(database, 'books', bookId, subcol));
       batch.set(pageRef, {
         pageNumber: Number(p.pageNumber),
         title: String(p.title || '').trim(),
@@ -340,7 +398,7 @@ export async function batchCreatePages(bookId, pages) {
     });
 
     batch.update(bookRef, {
-      pageCount: increment(chunk.length),
+      [countField]: increment(chunk.length),
       updatedAt: serverTimestamp(),
     });
 
@@ -352,9 +410,11 @@ export async function batchCreatePages(bookId, pages) {
  * Reorders pages and updates their `pageNumber` sequentially (1..N).
  * @param {string} bookId
  * @param {Array<{ id: string, pageNumber?: number }>} orderedPages
+ * @param {'colored' | 'uncolored'} [variant]
  */
-export async function reorderPages(bookId, orderedPages) {
+export async function reorderPages(bookId, orderedPages, variant = 'colored') {
   const database = requireDb();
+  const { subcol, countField } = getPageVariantConfig(variant);
   const bookRef = doc(database, 'books', bookId);
   const chunkSize = 400;
 
@@ -364,7 +424,7 @@ export async function reorderPages(bookId, orderedPages) {
 
     chunk.forEach((page, idx) => {
       const pageNum = i + idx + 1;
-      batch.update(doc(database, 'books', bookId, 'pages', page.id), {
+      batch.update(doc(database, 'books', bookId, subcol, page.id), {
         pageNumber: pageNum,
         updatedAt: serverTimestamp(),
       });
@@ -372,7 +432,7 @@ export async function reorderPages(bookId, orderedPages) {
 
     if (i + chunkSize >= orderedPages.length) {
       batch.update(bookRef, {
-        pageCount: orderedPages.length,
+        [countField]: orderedPages.length,
         updatedAt: serverTimestamp(),
       });
     }
@@ -382,29 +442,33 @@ export async function reorderPages(bookId, orderedPages) {
 }
 
 /**
- * Deletes a single page and decrements `books/{bookId}.pageCount`.
+ * Deletes a single page and decrements the matching count on `books/{bookId}`.
  * @param {string} bookId
  * @param {string} pageId
+ * @param {'colored' | 'uncolored'} [variant]
  */
-export async function deletePage(bookId, pageId) {
+export async function deletePage(bookId, pageId, variant = 'colored') {
   const database = requireDb();
+  const { subcol, countField } = getPageVariantConfig(variant);
   const batch = writeBatch(database);
-  batch.delete(doc(database, 'books', bookId, 'pages', pageId));
+  batch.delete(doc(database, 'books', bookId, subcol, pageId));
   batch.update(doc(database, 'books', bookId), {
-    pageCount: increment(-1),
+    [countField]: increment(-1),
     updatedAt: serverTimestamp(),
   });
   await batch.commit();
 }
 
 /**
- * Deletes multiple pages in batches and decrements `books/{bookId}.pageCount`.
+ * Deletes multiple pages in batches and decrements the matching count on `books/{bookId}`.
  * @param {string} bookId
  * @param {string[]} pageIds
+ * @param {'colored' | 'uncolored'} [variant]
  */
-export async function batchDeletePages(bookId, pageIds) {
+export async function batchDeletePages(bookId, pageIds, variant = 'colored') {
   const database = requireDb();
   if (!pageIds.length) return;
+  const { subcol, countField } = getPageVariantConfig(variant);
   const bookRef = doc(database, 'books', bookId);
   const chunkSize = 400;
 
@@ -412,10 +476,10 @@ export async function batchDeletePages(bookId, pageIds) {
     const chunk = pageIds.slice(i, i + chunkSize);
     const batch = writeBatch(database);
     chunk.forEach((pageId) => {
-      batch.delete(doc(database, 'books', bookId, 'pages', pageId));
+      batch.delete(doc(database, 'books', bookId, subcol, pageId));
     });
     batch.update(bookRef, {
-      pageCount: increment(-chunk.length),
+      [countField]: increment(-chunk.length),
       updatedAt: serverTimestamp(),
     });
     await batch.commit();

@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  FileText,
   ImagePlus,
   Loader2,
   UploadCloud,
@@ -10,6 +11,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useLanguage } from '../../context/LanguageContext';
+import { getBookPrivateAssets } from '../../services/firebase';
 import {
   buildImageKitFolder,
   buildImageKitUrl,
@@ -21,8 +23,12 @@ const EMPTY_FORM = {
   title: '',
   slug: '',
   description: '',
+  price: '',
   coverUrl: '',
   coverFileId: '',
+  uncoloredPdfUrl: '',
+  uncoloredPdfFileId: '',
+  uncoloredPdfName: '',
   ctaText: '',
   ctaUrl: '',
   isPublished: true,
@@ -44,14 +50,18 @@ export default function BookFormModal({
   const [showManualCoverUrl, setShowManualCoverUrl] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [uploadPercent, setUploadPercent] = useState(0);
+  const [uploadingPdf, setUploadingPdf] = useState(false);
+  const [pdfPercent, setPdfPercent] = useState(0);
 
   useEffect(() => {
     if (!isOpen) return;
     if (initialBook) {
       setForm({
+        ...EMPTY_FORM,
         title: initialBook.title || '',
         slug: initialBook.slug || '',
         description: initialBook.description || '',
+        price: initialBook.price || '',
         coverUrl: initialBook.coverUrl || '',
         coverFileId: initialBook.coverFileId || '',
         ctaText: initialBook.ctaText || '',
@@ -61,7 +71,20 @@ export default function BookFormModal({
         allowPageNav: Boolean(initialBook.allowPageNav),
       });
       setSlugManuallyEdited(true);
-      setShowAdvanced(Boolean(initialBook.ctaText || initialBook.ctaUrl));
+      setShowAdvanced(
+        Boolean(initialBook.ctaText || initialBook.ctaUrl || initialBook.price)
+      );
+      getBookPrivateAssets(initialBook.id)
+        .then((assets) => {
+          if (!assets) return;
+          setForm((prev) => ({
+            ...prev,
+            uncoloredPdfUrl: assets.uncoloredPdfUrl || '',
+            uncoloredPdfFileId: assets.uncoloredPdfFileId || '',
+            uncoloredPdfName: assets.uncoloredPdfName || '',
+          }));
+        })
+        .catch(() => {});
     } else {
       setForm(EMPTY_FORM);
       setSlugManuallyEdited(false);
@@ -69,6 +92,7 @@ export default function BookFormModal({
     }
     setShowManualCoverUrl(false);
     setUploadPercent(0);
+    setPdfPercent(0);
   }, [isOpen, initialBook]);
 
   if (!isOpen) return null;
@@ -110,6 +134,36 @@ export default function BookFormModal({
     }
   };
 
+  const handlePdfUpload = async (file) => {
+    if (!file) return;
+    setUploadingPdf(true);
+    setPdfPercent(0);
+    try {
+      const targetSlug = autoSlug || `book-${Date.now().toString(36)}`;
+      const uploaded = await uploadToImageKit({
+        file,
+        folder: buildImageKitFolder(targetSlug, 'uncolored-pdf'),
+        onProgress: setPdfPercent,
+      });
+      setForm((prev) => ({
+        ...prev,
+        uncoloredPdfUrl: uploaded.url,
+        uncoloredPdfFileId: uploaded.fileId,
+        uncoloredPdfName: file.name,
+      }));
+      toast.success(
+        lang === 'ar'
+          ? 'تم رفع ملف الكتاب غير الملون (PDF) بنجاح'
+          : 'Uncolored book PDF uploaded'
+      );
+    } catch (err) {
+      console.error('PDF upload error:', err);
+      toast.error(err.message || 'PDF upload failed');
+    } finally {
+      setUploadingPdf(false);
+    }
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     const cleanTitle = form.title.trim();
@@ -117,6 +171,7 @@ export default function BookFormModal({
       slugify(form.slug || form.title) || `book-${Date.now().toString(36)}`;
     const cleanCoverUrl = form.coverUrl.trim();
     const cleanCtaUrl = form.ctaUrl.trim();
+    const cleanPdfUrl = form.uncoloredPdfUrl.trim();
 
     if (!cleanTitle) {
       toast.error(lang === 'ar' ? 'يرجى إدخال عنوان الكتاب' : 'Book title is required');
@@ -146,13 +201,23 @@ export default function BookFormModal({
       );
       return;
     }
+    if (cleanPdfUrl && !/^https?:\/\/.+/.test(cleanPdfUrl)) {
+      toast.error(
+        lang === 'ar'
+          ? 'رابط ملف الـ PDF يجب أن يبدأ بـ http:// أو https://'
+          : 'PDF URL must start with http:// or https://'
+      );
+      return;
+    }
 
     onSubmit({
       ...form,
       title: cleanTitle,
       slug: cleanSlug,
+      price: form.price.trim(),
       coverUrl: cleanCoverUrl,
       ctaUrl: cleanCtaUrl,
+      uncoloredPdfUrl: cleanPdfUrl,
     });
   };
 
@@ -173,7 +238,7 @@ export default function BookFormModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5 p-6">
-          {/* Book Title (Slug is generated automatically in the background) */}
+          {/* Book Title */}
           <div>
             <label className="mb-1.5 block text-xs font-bold text-slate-700">
               {t.bookTitle} *
@@ -194,7 +259,7 @@ export default function BookFormModal({
             )}
           </div>
 
-          {/* Short Description (Optional) */}
+          {/* Short Description */}
           <div>
             <label className="mb-1.5 block text-xs font-bold text-slate-700">
               {t.bookDescription}{' '}
@@ -296,6 +361,55 @@ export default function BookFormModal({
             </div>
           </div>
 
+          {/* Uncolored Commercial Book PDF (Admin-only protected asset) */}
+          <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileText className="h-4 w-4 text-amber-700" />
+                <span className="text-xs font-extrabold text-slate-800">
+                  {t.uncoloredPdfTitle}
+                </span>
+              </div>
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                {lang === 'ar' ? 'خاص بالمشرف فقط' : 'Admin Only'}
+              </span>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-xs font-bold text-amber-900 shadow-2xs transition hover:bg-amber-100">
+                {uploadingPdf ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <UploadCloud className="h-4 w-4 text-amber-600" />
+                )}
+                <span>{uploadingPdf ? `${pdfPercent}%` : t.uploadUncoloredPdf}</span>
+                <input
+                  type="file"
+                  accept="application/pdf"
+                  className="hidden"
+                  disabled={uploadingPdf}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    handlePdfUpload(file);
+                  }}
+                />
+              </label>
+
+              {form.uncoloredPdfUrl && (
+                <a
+                  href={form.uncoloredPdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>{form.uncoloredPdfName || t.downloadPdf}</span>
+                </a>
+              )}
+            </div>
+          </div>
+
           {/* Boolean Flags */}
           <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
             <label className="flex cursor-pointer items-center gap-3 text-sm font-semibold text-slate-700">
@@ -335,7 +449,7 @@ export default function BookFormModal({
             </label>
           </div>
 
-          {/* Collapsible Optional Advanced Settings (Store CTA + Manual Slug) */}
+          {/* Collapsible Optional Advanced Settings */}
           <div className="rounded-xl border border-slate-200">
             <button
               type="button"
@@ -344,8 +458,8 @@ export default function BookFormModal({
             >
               <span>
                 {lang === 'ar'
-                  ? 'إعدادات إضافية اختيارية (رابط المتجر / تعديل الرابط المختصر)'
-                  : 'Optional Settings (Store CTA / Custom URL Slug)'}
+                  ? 'بيانات البيع والمتجر (السعر / رابط الشراء / تعديل الرابط)'
+                  : 'Sales & Store Settings (Price / Store Link / Custom Slug)'}
               </span>
               {showAdvanced ? (
                 <ChevronUp className="h-4 w-4" />
@@ -356,7 +470,22 @@ export default function BookFormModal({
 
             {showAdvanced && (
               <div className="space-y-4 border-t border-slate-200 p-4">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      {t.bookPrice}
+                    </label>
+                    <input
+                      type="text"
+                      value={form.price}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, price: e.target.value }))
+                      }
+                      placeholder={lang === 'ar' ? '25 ر.س' : '$9.99'}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-hidden focus:border-indigo-500"
+                    />
+                  </div>
+
                   <div>
                     <label className="mb-1 block text-xs font-bold text-slate-700">
                       {t.ctaText}
@@ -425,7 +554,7 @@ export default function BookFormModal({
             </button>
             <button
               type="submit"
-              disabled={saving || uploadingCover}
+              disabled={saving || uploadingCover || uploadingPdf}
               className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2 text-sm font-bold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-60"
             >
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}

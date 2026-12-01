@@ -24,6 +24,7 @@ import {
   getAllBooks,
   isFirebaseConfigured,
   reorderBooks,
+  saveBookPrivateAssets,
   updateBook,
 } from '../../services/firebase';
 import { buildImageKitUrl } from '../../services/imagekit';
@@ -86,20 +87,37 @@ export default function BooksManagerPage() {
 
   const handleSaveBook = async (formData) => {
     setSaving(true);
+    const {
+      uncoloredPdfUrl,
+      uncoloredPdfFileId,
+      uncoloredPdfName,
+      ...bookPublicFields
+    } = formData;
+
     try {
+      let savedBookId = editingBook?.id;
       if (editingBook) {
         await updateBook(editingBook.id, {
           ...editingBook,
-          ...formData,
+          ...bookPublicFields,
         });
         toast.success(lang === 'ar' ? 'تم تحديث الكتاب بنجاح' : 'Book updated');
       } else {
-        await createBook({
-          ...formData,
+        savedBookId = await createBook({
+          ...bookPublicFields,
           order: books.length,
         });
         toast.success(lang === 'ar' ? 'تم إنشاء الكتاب بنجاح' : 'Book created');
       }
+
+      if (savedBookId && (uncoloredPdfUrl || editingBook)) {
+        await saveBookPrivateAssets(savedBookId, {
+          uncoloredPdfUrl,
+          uncoloredPdfFileId,
+          uncoloredPdfName,
+        });
+      }
+
       setModalOpen(false);
       setEditingBook(null);
       await loadBooks();
@@ -119,73 +137,53 @@ export default function BooksManagerPage() {
     }
   };
 
-  const handleTogglePublished = async (book) => {
+  const toggleBookFlag = async (book, field, onMsg, offMsg) => {
     try {
-      const nextVal = !book.isPublished;
+      const nextVal = !book[field];
       await updateBook(book.id, {
         title: book.title,
         slug: book.slug,
         description: book.description || '',
+        price: book.price || '',
         coverUrl: book.coverUrl || '',
         coverFileId: book.coverFileId || '',
         ctaText: book.ctaText || '',
         ctaUrl: book.ctaUrl || '',
-        isPublished: nextVal,
+        isPublished: field === 'isPublished' ? nextVal : Boolean(book.isPublished),
         showInPromotions: Boolean(book.showInPromotions),
-        allowPageNav: Boolean(book.allowPageNav),
+        allowPageNav: field === 'allowPageNav' ? nextVal : Boolean(book.allowPageNav),
         order: Number(book.order) || 0,
         pageCount: Number(book.pageCount) || 0,
+        uncoloredPageCount: Number(book.uncoloredPageCount) || 0,
       });
       setBooks((prev) =>
-        prev.map((b) => (b.id === book.id ? { ...b, isPublished: nextVal } : b))
+        prev.map((b) => (b.id === book.id ? { ...b, [field]: nextVal } : b))
       );
-      toast.success(
-        nextVal
-          ? lang === 'ar'
-            ? 'تم نشر الكتاب'
-            : 'Book published'
-          : lang === 'ar'
-            ? 'تم تحويل الكتاب لمسودة'
-            : 'Book unpublished'
-      );
+      toast.success(nextVal ? onMsg : offMsg);
     } catch (err) {
-      toast.error(err.message || 'Failed to update status');
+      toast.error(err.message || 'Failed to update setting');
     }
   };
 
-  const handleTogglePageNav = async (book) => {
-    try {
-      const nextVal = !book.allowPageNav;
-      await updateBook(book.id, {
-        title: book.title,
-        slug: book.slug,
-        description: book.description || '',
-        coverUrl: book.coverUrl || '',
-        coverFileId: book.coverFileId || '',
-        ctaText: book.ctaText || '',
-        ctaUrl: book.ctaUrl || '',
-        isPublished: Boolean(book.isPublished),
-        showInPromotions: Boolean(book.showInPromotions),
-        allowPageNav: nextVal,
-        order: Number(book.order) || 0,
-        pageCount: Number(book.pageCount) || 0,
-      });
-      setBooks((prev) =>
-        prev.map((b) => (b.id === book.id ? { ...b, allowPageNav: nextVal } : b))
-      );
-      toast.success(
-        nextVal
-          ? lang === 'ar'
-            ? 'تم تفعيل أزرار الصفحة السابقة والتالية'
-            : 'Page navigation buttons enabled'
-          : lang === 'ar'
-            ? 'تم إيقاف أزرار الصفحة السابقة والتالية'
-            : 'Page navigation buttons disabled'
-      );
-    } catch (err) {
-      toast.error(err.message || 'Failed to update navigation setting');
-    }
-  };
+  const handleTogglePublished = (book) =>
+    toggleBookFlag(
+      book,
+      'isPublished',
+      lang === 'ar' ? 'تم نشر الكتاب' : 'Book published',
+      lang === 'ar' ? 'تم تحويل الكتاب لمسودة' : 'Book unpublished'
+    );
+
+  const handleTogglePageNav = (book) =>
+    toggleBookFlag(
+      book,
+      'allowPageNav',
+      lang === 'ar'
+        ? 'تم تفعيل أزرار الصفحة السابقة والتالية'
+        : 'Page navigation buttons enabled',
+      lang === 'ar'
+        ? 'تم إيقاف أزرار الصفحة السابقة والتالية'
+        : 'Page navigation buttons disabled'
+    );
 
   const handleMoveBook = async (index, direction) => {
     const targetIdx = index + direction;
@@ -354,6 +352,11 @@ export default function BooksManagerPage() {
                     <h2 className="text-base font-extrabold text-slate-900">
                       {book.title}
                     </h2>
+                    {book.price && (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
+                        {book.price}
+                      </span>
+                    )}
                     {book.showInPromotions && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
                         <Sparkles className="h-3 w-3" />
@@ -363,6 +366,9 @@ export default function BooksManagerPage() {
                   </div>
                   <p className="mt-0.5 font-mono text-xs text-slate-500" dir="ltr">
                     /{book.slug} · {t.pagesCount(book.pageCount || 0)}
+                    {typeof book.uncoloredPageCount === 'number' &&
+                      book.uncoloredPageCount > 0 &&
+                      ` · ${t.uncoloredPagesCount(book.uncoloredPageCount)}`}
                   </p>
                 </div>
               </div>

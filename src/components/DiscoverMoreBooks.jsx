@@ -74,6 +74,11 @@ export default function DiscoverMoreBooks({ books = [], loading = false }) {
                       {t.pagesCount(book.pageCount)}
                     </span>
                   )}
+                  {book.price && (
+                    <span className="absolute top-2.5 end-2.5 rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-extrabold text-white shadow-sm">
+                      {book.price}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex flex-1 flex-col p-4">
