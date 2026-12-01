@@ -20,6 +20,7 @@ import DiscoverMoreBooks from '../../components/DiscoverMoreBooks';
 import LanguageToggle from '../../components/LanguageToggle';
 import ProtectedArtwork from '../../components/ProtectedArtwork';
 import SetupNotice from '../../components/SetupNotice';
+import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import {
   getBookPages,
@@ -30,6 +31,7 @@ import {
 
 export default function BookViewerPage() {
   const { t, isRtl } = useLanguage();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const params = useParams();
@@ -67,21 +69,14 @@ export default function BookViewerPage() {
         setBook(fetchedBook);
 
         if (fetchedBook) {
-          const [bookPages, promos] = await Promise.all([
-            getBookPages(fetchedBook.id),
-            getPromotedBooks(fetchedBook.id),
-          ]);
+          const bookPages = await getBookPages(fetchedBook.id);
           if (!active) return;
           setPages(bookPages);
-          setPromotedBooks(promos);
         } else {
           setPages([]);
-          const promos = await getPromotedBooks();
-          if (!active) return;
-          setPromotedBooks(promos);
         }
       } catch (err) {
-        console.error('Error loading viewer data:', err);
+        console.error('Error loading viewer book/pages:', err);
         if (active) {
           setBook(null);
           setPages([]);
@@ -89,6 +84,19 @@ export default function BookViewerPage() {
       } finally {
         if (active) {
           setLoading(false);
+        }
+      }
+
+      // Load cross-promotions independently so an error never blocks the main book page
+      try {
+        const promos = await getPromotedBooks();
+        if (active) {
+          setPromotedBooks(promos.filter((p) => p.slug !== bookSlug));
+        }
+      } catch (err) {
+        console.error('Error loading promoted books:', err);
+      } finally {
+        if (active) {
           setPromoLoading(false);
         }
       }
@@ -98,7 +106,7 @@ export default function BookViewerPage() {
     return () => {
       active = false;
     };
-  }, [bookSlug]);
+  }, [bookSlug, user?.uid]);
 
   const currentPageIndex = useMemo(() => {
     if (!Number.isFinite(pageNumber) || pageNumber < 1) return -1;

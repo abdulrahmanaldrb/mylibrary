@@ -62,12 +62,13 @@ export async function getPublishedBookBySlug(slug) {
   const normalizedSlug = String(slug || '').trim().toLowerCase();
   if (!normalizedSlug) return null;
 
-  const q = query(
-    collection(database, 'books'),
-    where('slug', '==', normalizedSlug),
-    where('isPublished', '==', true),
-    limit(1)
-  );
+  // Admins can preview both published and draft books; public visitors only query published books
+  const constraints = [where('slug', '==', normalizedSlug)];
+  if (!auth?.currentUser) {
+    constraints.push(where('isPublished', '==', true));
+  }
+
+  const q = query(collection(database, 'books'), ...constraints, limit(1));
   const snap = await getDocs(q);
   if (snap.empty) return null;
   return mapDoc(snap.docs[0]);
@@ -75,16 +76,18 @@ export async function getPublishedBookBySlug(slug) {
 
 /**
  * Fetches all published books ordered by `order` ascending.
+ * Uses a single-field filter and sorts client-side so no composite index is required.
  */
 export async function getPublishedBooks() {
   const database = requireDb();
   const q = query(
     collection(database, 'books'),
-    where('isPublished', '==', true),
-    orderBy('order', 'asc')
+    where('isPublished', '==', true)
   );
   const snap = await getDocs(q);
-  return snap.docs.map(mapDoc);
+  return snap.docs
+    .map(mapDoc)
+    .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
 }
 
 /**
@@ -93,17 +96,10 @@ export async function getPublishedBooks() {
  * @param {string} [excludeBookId]
  */
 export async function getPromotedBooks(excludeBookId) {
-  const database = requireDb();
-  const q = query(
-    collection(database, 'books'),
-    where('isPublished', '==', true),
-    where('showInPromotions', '==', true),
-    orderBy('order', 'asc')
+  const published = await getPublishedBooks();
+  return published.filter(
+    (book) => book.showInPromotions === true && book.id !== excludeBookId
   );
-  const snap = await getDocs(q);
-  return snap.docs
-    .map(mapDoc)
-    .filter((book) => book.id !== excludeBookId);
 }
 
 /**

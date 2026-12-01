@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Copy,
   Download,
@@ -315,6 +316,16 @@ export default function QrExportCenterPage() {
             onChange={(e) => setBaseOrigin(e.target.value)}
             className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs outline-hidden focus:border-indigo-500"
           />
+          {(baseOrigin.includes('localhost') || baseOrigin.includes('127.0.0.1')) && (
+            <p className="mt-1.5 flex items-start gap-1.5 text-[11px] font-semibold text-amber-700">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+              <span>
+                {lang === 'ar'
+                  ? 'رابط localhost يعمل على اللابتوب فقط ولن يفتح من الجوال! للتجربة من الجوال على نفس الشبكة ضع عنوان IP اللابتوب (مثل http://192.168.1.5:5173) أو انشر الموقع على Vercel واستخدم رابطه.'
+                  : 'localhost only works on this PC and cannot be scanned from a phone! Use your LAN IP (e.g. http://192.168.1.5:5173) or your deployed Vercel URL.'}
+              </span>
+            </p>
+          )}
         </div>
 
         <div>
