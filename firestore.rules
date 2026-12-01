@@ -1,0 +1,207 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // This security rules file assumes the following data structures:
+    //
+    // Collection: books
+    // Document ID: {bookId}
+    // Fields (all required):
+    //   - title: string (1..200 chars) - Book display title
+    //   - slug: string (1..120 chars, ^[a-z0-9]+(-[a-z0-9]+)*$) - URL-friendly slug
+    //   - description: string (0..2000 chars) - Book description
+    //   - coverUrl: string (0..1000 chars, empty or http(s) URL) - Cover image URL
+    //   - coverFileId: string (0..200 chars) - Storage/ImageKit cover file identifier
+    //   - ctaText: string (0..100 chars) - Call-to-action button label
+    //   - ctaUrl: string (0..1000 chars, empty or http(s) URL) - Call-to-action target URL
+    //   - isPublished: bool - Controls public visibility
+    //   - showInPromotions: bool - Whether book appears in promotional placements
+    //   - allowPageNav: bool - Whether page navigation is enabled for viewers
+    //   - order: number (int or float >= 0) - Display sort order
+    //   - pageCount: int (>= 0) - Total page count
+    //   - createdAt: timestamp (IMMUTABLE on update) - Creation timestamp
+    //   - updatedAt: timestamp - Last update timestamp
+    //
+    // Subcollection: books/{bookId}/pages
+    // Document ID: {pageId}
+    // Fields (all required):
+    //   - pageNumber: int (>= 1) - 1-based page number
+    //   - title: string (0..200 chars) - Page title
+    //   - imageUrl: string (1..1000 chars, http(s) URL) - Coloring page image URL
+    //   - imageFileId: string (0..200 chars) - Storage/ImageKit page file identifier
+    //   - updatedAt: timestamp - Last update timestamp
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the requester is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the requester is an authenticated admin.
+    // Assumes Firebase Auth Email/Password with console-provisioned owner/team accounts
+    // (no public self-registration).
+    //
+    // SECURITY NOTE: If public registration or third-party sign-in is ever enabled,
+    // tighten this immediately by requiring either:
+    //   1) a custom claim: `request.auth.token.admin == true`, OR
+    //   2) an allowlist document: `exists(/databases/$(database)/documents/admins/$(request.auth.uid))`.
+    function isAdmin() {
+      return isAuthenticated() &&
+             'email' in request.auth.token &&
+             request.auth.token.email != null &&
+             'firebase' in request.auth.token &&
+             'sign_in_provider' in request.auth.token.firebase &&
+             request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that all required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string length bounds
+    function validStringLength(value, minLen, maxLen) {
+      return value is string &&
+             value.size() >= minLen &&
+             value.size() <= maxLen;
+    }
+
+    // Validate HTTP/HTTPS URL format (blocks javascript:, data:, etc.)
+    function isValidUrl(url) {
+      return url is string &&
+             (url.matches('^https://.+') || url.matches('^http://.+'));
+    }
+
+    // Validate URL-friendly lowercase alphanumeric/hyphen slug
+    function isValidSlug(slug) {
+      return validStringLength(slug, 1, 120) &&
+             slug.matches('^[a-z0-9]+(-[a-z0-9]+)*$');
+    }
+
+    // Check if the parent book exists and is published
+    function isParentBookPublished(bookId) {
+      let parentBook = get(/databases/$(database)/documents/books/$(bookId));
+      return parentBook != null && parentBook.data.isPublished == true;
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in both create and update)
+    // ===============================================================
+
+    function isValidBook(data) {
+      let fields = [
+        'title',
+        'slug',
+        'description',
+        'coverUrl',
+        'coverFileId',
+        'ctaText',
+        'ctaUrl',
+        'isPublished',
+        'showInPromotions',
+        'allowPageNav',
+        'order',
+        'pageCount',
+        'createdAt',
+        'updatedAt'
+      ];
+
+      return hasOnlyAllowedFields(fields) &&
+             hasRequiredFields(fields) &&
+             validStringLength(data.title, 1, 200) &&
+             isValidSlug(data.slug) &&
+             validStringLength(data.description, 0, 2000) &&
+             validStringLength(data.coverUrl, 0, 1000) &&
+             (data.coverUrl == '' || isValidUrl(data.coverUrl)) &&
+             validStringLength(data.coverFileId, 0, 200) &&
+             validStringLength(data.ctaText, 0, 100) &&
+             validStringLength(data.ctaUrl, 0, 1000) &&
+             (data.ctaUrl == '' || isValidUrl(data.ctaUrl)) &&
+             data.isPublished is bool &&
+             data.showInPromotions is bool &&
+             data.allowPageNav is bool &&
+             data.order is number && data.order >= 0 &&
+             data.pageCount is int && data.pageCount >= 0 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidPage(data) {
+      let fields = [
+        'pageNumber',
+        'title',
+        'imageUrl',
+        'imageFileId',
+        'updatedAt'
+      ];
+
+      return hasOnlyAllowedFields(fields) &&
+             hasRequiredFields(fields) &&
+             data.pageNumber is int && data.pageNumber >= 1 &&
+             validStringLength(data.title, 0, 200) &&
+             validStringLength(data.imageUrl, 1, 1000) &&
+             isValidUrl(data.imageUrl) &&
+             validStringLength(data.imageFileId, 0, 200) &&
+             data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /books/{bookId} {
+      // Public can read published books; admins can read all books
+      allow read: if isAdmin() || resource.data.isPublished == true;
+
+      // Only authenticated admins can create, update, or delete books
+      allow create: if isAdmin() && isValidBook(request.resource.data);
+      allow update: if isAdmin() &&
+                       isValidBook(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['createdAt']);
+      allow delete: if isAdmin();
+
+      match /pages/{pageId} {
+        // Public can read pages of published books; admins can read all pages
+        allow read: if isAdmin() || isParentBookPublished(bookId);
+
+        // Only authenticated admins can create, update, or delete pages
+        // existsAfter ensures pages cannot be orphaned without a parent book (supports batches)
+        allow create: if isAdmin() &&
+                         isValidPage(request.resource.data) &&
+                         existsAfter(/databases/$(database)/documents/books/$(bookId));
+        allow update: if isAdmin() &&
+                         isValidPage(request.resource.data) &&
+                         existsAfter(/databases/$(database)/documents/books/$(bookId));
+        allow delete: if isAdmin();
+      }
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
