@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowDown,
+  ArrowLeftRight,
   ArrowUp,
   BookCopy,
   Edit3,
@@ -116,7 +117,7 @@ export default function BooksManagerPage() {
         ctaUrl: book.ctaUrl || '',
         isPublished: nextVal,
         showInPromotions: Boolean(book.showInPromotions),
-        allowPageNav: book.allowPageNav !== false,
+        allowPageNav: Boolean(book.allowPageNav),
         order: Number(book.order) || 0,
         pageCount: Number(book.pageCount) || 0,
       });
@@ -134,6 +135,40 @@ export default function BooksManagerPage() {
       );
     } catch (err) {
       toast.error(err.message || 'Failed to update status');
+    }
+  };
+
+  const handleTogglePageNav = async (book) => {
+    try {
+      const nextVal = !Boolean(book.allowPageNav);
+      await updateBook(book.id, {
+        title: book.title,
+        slug: book.slug,
+        description: book.description || '',
+        coverUrl: book.coverUrl || '',
+        coverFileId: book.coverFileId || '',
+        ctaText: book.ctaText || '',
+        ctaUrl: book.ctaUrl || '',
+        isPublished: Boolean(book.isPublished),
+        showInPromotions: Boolean(book.showInPromotions),
+        allowPageNav: nextVal,
+        order: Number(book.order) || 0,
+        pageCount: Number(book.pageCount) || 0,
+      });
+      setBooks((prev) =>
+        prev.map((b) => (b.id === book.id ? { ...b, allowPageNav: nextVal } : b))
+      );
+      toast.success(
+        nextVal
+          ? lang === 'ar'
+            ? 'تم تفعيل أزرار الصفحة السابقة والتالية'
+            : 'Page navigation buttons enabled'
+          : lang === 'ar'
+            ? 'تم إيقاف أزرار الصفحة السابقة والتالية'
+            : 'Page navigation buttons disabled'
+      );
+    } catch (err) {
+      toast.error(err.message || 'Failed to update navigation setting');
     }
   };
 
@@ -291,6 +326,28 @@ export default function BooksManagerPage() {
                   }`}
                 >
                   {book.isPublished ? t.published : t.draft}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleTogglePageNav(book)}
+                  title={t.allowPageNav}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                    book.allowPageNav
+                      ? 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200'
+                      : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                  }`}
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  <span>
+                    {lang === 'ar'
+                      ? book.allowPageNav
+                        ? 'التنقل: مفعّل'
+                        : 'التنقل: متوقف'
+                      : book.allowPageNav
+                        ? 'Prev/Next: ON'
+                        : 'Prev/Next: OFF'}
+                  </span>
                 </button>
 
                 <Link

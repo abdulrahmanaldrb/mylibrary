@@ -197,7 +197,7 @@ export async function createBook(data) {
     ctaUrl: String(data.ctaUrl || '').trim(),
     isPublished: Boolean(data.isPublished),
     showInPromotions: Boolean(data.showInPromotions),
-    allowPageNav: data.allowPageNav !== false,
+    allowPageNav: Boolean(data.allowPageNav),
     order: Number.isFinite(Number(data.order)) ? Number(data.order) : 0,
     pageCount: 0,
     createdAt: serverTimestamp(),

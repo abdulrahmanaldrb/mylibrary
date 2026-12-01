@@ -27,7 +27,7 @@ const EMPTY_FORM = {
   ctaUrl: '',
   isPublished: true,
   showInPromotions: true,
-  allowPageNav: true,
+  allowPageNav: false,
 };
 
 export default function BookFormModal({
@@ -58,7 +58,7 @@ export default function BookFormModal({
         ctaUrl: initialBook.ctaUrl || '',
         isPublished: Boolean(initialBook.isPublished),
         showInPromotions: Boolean(initialBook.showInPromotions),
-        allowPageNav: initialBook.allowPageNav !== false,
+        allowPageNav: Boolean(initialBook.allowPageNav),
       });
       setSlugManuallyEdited(true);
       setShowAdvanced(Boolean(initialBook.ctaText || initialBook.ctaUrl));
