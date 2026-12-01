@@ -396,3 +396,28 @@ export async function deletePage(bookId, pageId) {
   });
   await batch.commit();
 }
+
+/**
+ * Deletes multiple pages in batches and decrements `books/{bookId}.pageCount`.
+ * @param {string} bookId
+ * @param {string[]} pageIds
+ */
+export async function batchDeletePages(bookId, pageIds) {
+  const database = requireDb();
+  if (!pageIds.length) return;
+  const bookRef = doc(database, 'books', bookId);
+  const chunkSize = 400;
+
+  for (let i = 0; i < pageIds.length; i += chunkSize) {
+    const chunk = pageIds.slice(i, i + chunkSize);
+    const batch = writeBatch(database);
+    chunk.forEach((pageId) => {
+      batch.delete(doc(database, 'books', bookId, 'pages', pageId));
+    });
+    batch.update(bookRef, {
+      pageCount: increment(-chunk.length),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  }
+}

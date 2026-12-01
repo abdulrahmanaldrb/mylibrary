@@ -128,13 +128,13 @@ export default function AdminLayout() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Desktop Sidebar */}
-      <aside className="fixed inset-y-0 start-0 z-30 hidden w-64 border-e border-slate-200 bg-white lg:block">
+      <aside className="no-print fixed inset-y-0 start-0 z-30 hidden w-64 border-e border-slate-200 bg-white lg:block">
         {renderSidebarContent()}
       </aside>
 
       {/* Mobile Drawer */}
       {sidebarOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+        <div className="no-print fixed inset-0 z-50 flex lg:hidden">
           <div
             className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
             onClick={() => setSidebarOpen(false)}
@@ -146,8 +146,8 @@ export default function AdminLayout() {
       )}
 
       {/* Main Column */}
-      <div className="lg:ps-64">
-        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur-md sm:px-6">
+      <div className="lg:ps-64 print:ps-0">
+        <header className="no-print sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur-md sm:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"

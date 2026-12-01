@@ -6,6 +6,7 @@ import {
   Download,
   FileArchive,
   Loader2,
+  Printer,
   QrCode,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -170,6 +171,8 @@ export default function QrExportCenterPage() {
 
   const [exportingZip, setExportingZip] = useState(false);
   const [zipProgress, setZipProgress] = useState({ current: 0, total: 0 });
+  const [preparingPrint, setPreparingPrint] = useState(false);
+  const [printItems, setPrintItems] = useState([]);
 
   const selectedBook = useMemo(
     () => books.find((b) => b.id === selectedBookId) || null,
@@ -258,8 +261,45 @@ export default function QrExportCenterPage() {
     }
   };
 
+  const handlePrintSheet = async () => {
+    if (!selectedBook || pages.length === 0) return;
+    setPreparingPrint(true);
+    try {
+      const sorted = [...pages].sort((a, b) => a.pageNumber - b.pageNumber);
+      const generated = await Promise.all(
+        sorted.map(async (page) => {
+          const url = buildViewerUrl(baseOrigin, selectedBook.slug, page.pageNumber);
+          const label = includeLabel
+            ? formatPageCode(page.pageNumber, labelPrefix)
+            : '';
+          const dataUrl = await generateQrPngDataUrl({
+            url,
+            size: 360,
+            errorCorrectionLevel,
+            label,
+          });
+          return {
+            id: page.id,
+            pageNumber: page.pageNumber,
+            title: page.title || '',
+            dataUrl,
+          };
+        })
+      );
+      setPrintItems(generated);
+      setTimeout(() => {
+        window.print();
+      }, 150);
+    } catch (err) {
+      toast.error(err.message || 'Could not prepare print sheet');
+    } finally {
+      setPreparingPrint(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      <div className="no-print space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">{t.navQrCenter}</h1>
@@ -282,6 +322,20 @@ export default function QrExportCenterPage() {
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            disabled={!selectedBook || pages.length === 0 || preparingPrint}
+            onClick={handlePrintSheet}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 shadow-2xs transition hover:bg-slate-50 disabled:opacity-50"
+          >
+            {preparingPrint ? (
+              <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+            ) : (
+              <Printer className="h-4 w-4 text-indigo-600" />
+            )}
+            <span>{t.printQrSheet}</span>
+          </button>
 
           <button
             type="button"
@@ -432,6 +486,37 @@ export default function QrExportCenterPage() {
               labelPrefix={labelPrefix}
             />
           ))}
+        </div>
+      )}
+      </div>
+
+      {/* Print-Only A4 Sticker Sheet */}
+      {selectedBook && printItems.length > 0 && (
+        <div className="print-only hidden bg-white p-4 text-slate-900">
+          <div className="mb-4 border-b border-slate-300 pb-2 text-center">
+            <h2 className="text-lg font-extrabold">{selectedBook.title}</h2>
+            <p className="text-xs text-slate-500" dir="ltr">
+              {baseOrigin} · /{selectedBook.slug}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-4 gap-3">
+            {printItems.map((item) => (
+              <div
+                key={item.id}
+                className="print-avoid-break flex flex-col items-center rounded-xl border border-dashed border-slate-300 p-2 text-center"
+              >
+                <img
+                  src={item.dataUrl}
+                  alt={`QR ${item.pageNumber}`}
+                  className="h-32 w-32 object-contain"
+                />
+                <p className="mt-1 line-clamp-1 text-[11px] font-bold text-slate-700">
+                  {item.title || `#${item.pageNumber}`}
+                </p>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

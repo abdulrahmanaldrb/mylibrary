@@ -1,35 +1,50 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Maximize2,
   Minimize2,
+  Pipette,
   RefreshCw,
   RotateCcw,
+  Sun,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { buildImageKitUrl } from '../services/imagekit';
+import toast from 'react-hot-toast';
 import { useLanguage } from '../context/LanguageContext';
+import { buildImageKitUrl } from '../services/imagekit';
+import { getClosestColorInfo } from '../utils/colorHelper';
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 3.5;
 
 /**
  * High-resolution colored reference viewer with ImageKit CDN optimization,
- * loading skeleton, zoom/pinch-to-view, fullscreen lightbox, and light artwork
- * protection (disabled right-click, drag, and text selection without breaking mobile scroll).
+ * loading skeleton, zoom/pinch-to-view, fullscreen lightbox, screen wake-lock,
+ * interactive color finder (eyedropper), and light artwork protection.
  */
 export default function ProtectedArtwork({ imageUrl, altText }) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState(false);
+  const [useCors, setUseCors] = useState(true);
   const [retryKey, setRetryKey] = useState(0);
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const containerRef = useRef(null);
+  // Screen Wake Lock (keeps mobile screen awake while coloring)
+  const wakeLockSupported =
+    typeof navigator !== 'undefined' && 'wakeLock' in navigator;
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+  const wakeLockRef = useRef(null);
+
+  // Interactive Color Finder
+  const [eyedropperActive, setEyedropperActive] = useState(false);
+  const [pickedColor, setPickedColor] = useState(null);
+  const imgRef = useRef(null);
+
   const dragStateRef = useRef({
     active: false,
     startX: 0,
@@ -43,6 +58,41 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
     initialZoom: 1,
   });
   const lastTapRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      wakeLockRef.current?.release?.().catch(() => {});
+    };
+  }, []);
+
+  const toggleWakeLock = async () => {
+    if (!wakeLockSupported) return;
+    if (wakeLockActive && wakeLockRef.current) {
+      try {
+        await wakeLockRef.current.release();
+      } catch {
+        // ignore release error
+      }
+      wakeLockRef.current = null;
+      setWakeLockActive(false);
+      return;
+    }
+    try {
+      const sentinel = await navigator.wakeLock.request('screen');
+      wakeLockRef.current = sentinel;
+      setWakeLockActive(true);
+      sentinel.addEventListener('release', () => {
+        setWakeLockActive(false);
+        wakeLockRef.current = null;
+      });
+    } catch {
+      toast.error(
+        lang === 'ar'
+          ? 'المتصفح لم يسمح بإبقاء الشاشة مضاءة'
+          : 'Could not enable Keep Screen On'
+      );
+    }
+  };
 
   const optimizedUrl = buildImageKitUrl(imageUrl, {
     width: zoom > 1.5 || isFullscreen ? 1600 : 1080,
@@ -64,6 +114,7 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
   }, []);
 
   const handleDoubleTapOrClick = () => {
+    if (eyedropperActive) return;
     setZoom((prev) => {
       if (prev > 1.05) {
         setPan({ x: 0, y: 0 });
@@ -73,8 +124,50 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
     });
   };
 
-  // Pointer drag when zoomed in
+  const sampleColorAtPoint = (clientX, clientY) => {
+    const imgEl = imgRef.current;
+    if (!imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) return;
+
+    const rect = imgEl.getBoundingClientRect();
+    if (
+      clientX < rect.left ||
+      clientX > rect.right ||
+      clientY < rect.top ||
+      clientY > rect.bottom
+    ) {
+      return;
+    }
+
+    const relX = (clientX - rect.left) / rect.width;
+    const relY = (clientY - rect.top) / rect.height;
+    const px = Math.min(
+      imgEl.naturalWidth - 1,
+      Math.max(0, Math.floor(relX * imgEl.naturalWidth))
+    );
+    const py = Math.min(
+      imgEl.naturalHeight - 1,
+      Math.max(0, Math.floor(relY * imgEl.naturalHeight))
+    );
+
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(imgEl, px, py, 1, 1, 0, 0, 1, 1);
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+      setPickedColor(getClosestColorInfo(r, g, b));
+    } catch {
+      toast.error(t.colorPickerUnavailable);
+      setEyedropperActive(false);
+    }
+  };
+
   const handlePointerDown = (e) => {
+    if (eyedropperActive) {
+      sampleColorAtPoint(e.clientX, e.clientY);
+      return;
+    }
     if (zoom <= 1) return;
     if (e.pointerType === 'touch' && !e.isPrimary) return;
     dragStateRef.current = {
@@ -88,7 +181,7 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
   };
 
   const handlePointerMove = (e) => {
-    if (!dragStateRef.current.active || zoom <= 1) return;
+    if (eyedropperActive || !dragStateRef.current.active || zoom <= 1) return;
     const dx = e.clientX - dragStateRef.current.startX;
     const dy = e.clientY - dragStateRef.current.startY;
     setPan({
@@ -101,7 +194,6 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
     dragStateRef.current.active = false;
   };
 
-  // Native two-finger pinch zoom while keeping normal single-finger vertical scroll at zoom === 1
   const getTouchDistance = (touches) => {
     const dx = touches[0].clientX - touches[1].clientX;
     const dy = touches[0].clientY - touches[1].clientY;
@@ -115,7 +207,7 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
         initialDistance: getTouchDistance(e.touches),
         initialZoom: zoom,
       };
-    } else if (e.touches.length === 1) {
+    } else if (e.touches.length === 1 && !eyedropperActive) {
       const now = Date.now();
       if (now - lastTapRef.current < 280) {
         handleDoubleTapOrClick();
@@ -143,7 +235,6 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
 
   const renderViewerSurface = (fullscreenMode) => (
     <div
-      ref={fullscreenMode ? undefined : containerRef}
       onContextMenu={(e) => e.preventDefault()}
       onDragStart={(e) => e.preventDefault()}
       className={`protected-artwork relative flex flex-col overflow-hidden ${
@@ -152,9 +243,9 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
           : 'rounded-3xl border-2 border-amber-200/80 bg-white shadow-xl shadow-orange-100/60'
       }`}
     >
-      {/* Zoom Toolbar */}
+      {/* Toolbar */}
       <div
-        className={`z-20 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 ${
+        className={`z-20 flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-4 ${
           fullscreenMode
             ? 'border-b border-white/10 bg-slate-900/80 text-white'
             : 'border-b border-amber-100 bg-gradient-to-r from-amber-50/90 via-orange-50/70 to-rose-50/70 text-slate-700'
@@ -172,7 +263,7 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
             <ZoomOut className="h-4 w-4" />
           </button>
 
-          <span className="min-w-[3.5rem] text-center text-xs font-bold tabular-nums">
+          <span className="min-w-[3rem] text-center text-xs font-bold tabular-nums">
             {Math.round(zoom * 100)}%
           </span>
 
@@ -200,24 +291,82 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setIsFullscreen((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200/70 bg-white/90 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-amber-50"
-        >
-          {fullscreenMode ? (
-            <>
-              <Minimize2 className="h-3.5 w-3.5 text-orange-500" />
-              <span>{t.closeFullscreen}</span>
-            </>
-          ) : (
-            <>
-              <Maximize2 className="h-3.5 w-3.5 text-orange-500" />
-              <span>{t.fullscreen}</span>
-            </>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Interactive Color Finder */}
+          {loaded && !error && (
+            <button
+              type="button"
+              onClick={() => setEyedropperActive((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold shadow-2xs transition ${
+                eyedropperActive
+                  ? 'border-orange-500 bg-orange-500 text-white'
+                  : 'border-amber-200/70 bg-white/90 text-slate-700 hover:bg-amber-50'
+              }`}
+            >
+              <Pipette className="h-3.5 w-3.5" />
+              <span>{t.colorPickerTool}</span>
+            </button>
           )}
-        </button>
+
+          {/* Keep Screen Awake */}
+          {wakeLockSupported && (
+            <button
+              type="button"
+              onClick={toggleWakeLock}
+              title={t.keepScreenAwake}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold shadow-2xs transition ${
+                wakeLockActive
+                  ? 'border-emerald-500 bg-emerald-500 text-white'
+                  : 'border-amber-200/70 bg-white/90 text-slate-700 hover:bg-amber-50'
+              }`}
+            >
+              <Sun className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                {wakeLockActive ? t.screenAwakeOn : t.keepScreenAwake}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setIsFullscreen((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200/70 bg-white/90 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-amber-50"
+          >
+            {fullscreenMode ? (
+              <>
+                <Minimize2 className="h-3.5 w-3.5 text-orange-500" />
+                <span className="hidden sm:inline">{t.closeFullscreen}</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="h-3.5 w-3.5 text-orange-500" />
+                <span className="hidden sm:inline">{t.fullscreen}</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
+
+      {/* Picked Color Pill Bar */}
+      {eyedropperActive && (
+        <div className="z-20 flex flex-wrap items-center justify-between gap-2 border-b border-orange-200/70 bg-orange-50 px-4 py-2 text-xs">
+          <span className="font-semibold text-orange-900">{t.colorPickerHint}</span>
+          {pickedColor && (
+            <div className="inline-flex items-center gap-2 rounded-full border border-orange-200 bg-white px-3 py-1 shadow-2xs">
+              <span
+                className="h-4 w-4 rounded-full border border-slate-300"
+                style={{ backgroundColor: pickedColor.hex }}
+              />
+              <span className="font-extrabold text-slate-900">
+                {lang === 'ar' ? pickedColor.nameAr : pickedColor.nameEn}
+              </span>
+              <span className="font-mono text-[11px] text-slate-500" dir="ltr">
+                {pickedColor.hex}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Image Canvas */}
       <div
@@ -234,9 +383,14 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
         }}
         className={`relative flex flex-1 items-center justify-center overflow-hidden ${
           fullscreenMode ? 'min-h-0 p-2 sm:p-6' : 'min-h-[340px] sm:min-h-[480px] p-3 sm:p-6'
-        } ${zoom > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'}`}
+        } ${
+          eyedropperActive
+            ? 'cursor-crosshair'
+            : zoom > 1
+              ? 'cursor-grab active:cursor-grabbing'
+              : 'cursor-zoom-in'
+        }`}
       >
-        {/* Loading Skeleton */}
         {!loaded && !error && (
           <div className="absolute inset-4 flex flex-col items-center justify-center gap-3 rounded-2xl skeleton-shimmer">
             <div className="h-10 w-10 animate-spin rounded-full border-4 border-orange-200 border-t-orange-500" />
@@ -244,7 +398,6 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
           </div>
         )}
 
-        {/* Error State */}
         {error ? (
           <div className="flex flex-col items-center justify-center gap-3 py-14 text-center">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-100 text-rose-500">
@@ -272,12 +425,18 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
             }}
           >
             <img
-              key={`${optimizedUrl}-${retryKey}`}
+              ref={imgRef}
+              key={`${optimizedUrl}-${useCors}-${retryKey}`}
               src={optimizedUrl}
               alt={altText}
+              crossOrigin={useCors ? 'anonymous' : undefined}
               draggable={false}
               onLoad={() => setLoaded(true)}
               onError={() => {
+                if (useCors) {
+                  setUseCors(false);
+                  return;
+                }
                 setError(true);
                 setLoaded(true);
               }}
@@ -287,7 +446,6 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
                 loaded ? 'opacity-100' : 'opacity-0'
               } ${fullscreenMode ? 'max-h-[82vh]' : ''}`}
             />
-            {/* Transparent protective shield preventing long-press/drag on image element */}
             <div
               aria-hidden="true"
               onContextMenu={(e) => e.preventDefault()}
@@ -298,7 +456,6 @@ export default function ProtectedArtwork({ imageUrl, altText }) {
         )}
       </div>
 
-      {/* Subtle mobile hint */}
       {!fullscreenMode && loaded && !error && (
         <div className="border-t border-amber-100/80 bg-amber-50/40 px-4 py-2 text-center text-xs font-medium text-slate-500">
           {t.pinchHint}

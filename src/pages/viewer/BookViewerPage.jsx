@@ -8,7 +8,9 @@ import {
   Home,
   Palette,
   SearchX,
+  Share2,
 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import {
   Link,
   useLocation,
@@ -152,6 +154,28 @@ export default function BookViewerPage() {
   const NextIcon = isRtl ? ChevronLeft : ChevronRight;
   const BackArrow = isRtl ? ArrowRight : ArrowLeft;
 
+  const handleSharePage = async () => {
+    const shareUrl = window.location.href;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: book?.title || t.appTitle,
+          text: currentPage?.title || book?.title || '',
+          url: shareUrl,
+        });
+        return;
+      } catch {
+        // user cancelled or unsupported -> fallback to copy
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      toast.success(t.linkCopied);
+    } catch {
+      toast.error('Copy failed');
+    }
+  };
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-[#FFF7EC] via-[#FFFBF5] to-[#FFF2E2]">
       {/* Playful Top Navbar */}
@@ -208,8 +232,19 @@ export default function BookViewerPage() {
                   </h1>
                 </div>
 
-                <div className="inline-flex items-center rounded-2xl bg-gradient-to-r from-amber-100 to-orange-100 px-4 py-2 text-sm font-extrabold text-orange-900 shadow-2xs">
-                  {t.pageIndicator(currentPage.pageNumber, totalPagesCount)}
+                <div className="flex items-center gap-2">
+                  <div className="inline-flex items-center rounded-2xl bg-gradient-to-r from-amber-100 to-orange-100 px-4 py-2 text-sm font-extrabold text-orange-900 shadow-2xs">
+                    {t.pageIndicator(currentPage.pageNumber, totalPagesCount)}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSharePage}
+                    title={t.sharePage}
+                    aria-label={t.sharePage}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-2xl border border-amber-200 bg-amber-50 text-amber-800 transition hover:bg-amber-100"
+                  >
+                    <Share2 className="h-4 w-4" />
+                  </button>
                 </div>
               </div>
             </section>

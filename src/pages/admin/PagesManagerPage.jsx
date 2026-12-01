@@ -7,11 +7,13 @@ import {
   BookCopy,
   CheckCircle2,
   Edit3,
+  ExternalLink,
   Hash,
   ImagePlus,
   Images,
   Loader2,
   Plus,
+  Search,
   Trash2,
   UploadCloud,
   X,
@@ -21,6 +23,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useLanguage } from '../../context/LanguageContext';
 import {
   batchCreatePages,
+  batchDeletePages,
   deletePage,
   getAllBooks,
   getBookPages,
@@ -64,6 +67,21 @@ export default function PagesManagerPage() {
   });
   const [singleUploading, setSingleUploading] = useState(false);
   const [savingSingle, setSavingSingle] = useState(false);
+
+  // Page search & bulk selection
+  const [pageSearch, setPageSearch] = useState('');
+  const [selectedPageIds, setSelectedPageIds] = useState([]);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+
+  const filteredPages = useMemo(() => {
+    const q = pageSearch.trim().toLowerCase();
+    if (!q) return pages;
+    return pages.filter(
+      (p) =>
+        String(p.pageNumber).includes(q) ||
+        (p.title && p.title.toLowerCase().includes(q))
+    );
+  }, [pages, pageSearch]);
 
   const selectedBook = useMemo(
     () => books.find((b) => b.id === selectedBookId) || null,
@@ -372,10 +390,38 @@ export default function PagesManagerPage() {
     if (!selectedBook) return;
     try {
       await deletePage(selectedBook.id, page.id);
+      setSelectedPageIds((prev) => prev.filter((id) => id !== page.id));
       toast.success(lang === 'ar' ? 'تم حذف الصفحة' : 'Page deleted');
       await loadPages(selectedBook.id);
     } catch (err) {
       toast.error(err.message || 'Delete failed');
+    }
+  };
+
+  const toggleSelectPage = (pageId) => {
+    setSelectedPageIds((prev) =>
+      prev.includes(pageId)
+        ? prev.filter((id) => id !== pageId)
+        : [...prev, pageId]
+    );
+  };
+
+  const handleBulkDeleteSelected = async () => {
+    if (!selectedBook || selectedPageIds.length === 0) return;
+    setBulkDeleting(true);
+    try {
+      await batchDeletePages(selectedBook.id, selectedPageIds);
+      toast.success(
+        lang === 'ar'
+          ? `تم حذف ${selectedPageIds.length} صفحة`
+          : `Deleted ${selectedPageIds.length} pages`
+      );
+      setSelectedPageIds([]);
+      await loadPages(selectedBook.id);
+    } catch (err) {
+      toast.error(err.message || 'Bulk delete failed');
+    } finally {
+      setBulkDeleting(false);
     }
   };
 
@@ -669,14 +715,62 @@ export default function PagesManagerPage() {
                 {selectedBook?.title} — {t.pagesCount(pages.length)}
               </h3>
               {pages.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleAutoRenumber}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                >
-                  <Hash className="h-3.5 w-3.5 text-indigo-600" />
-                  <span>{t.autoRenumber}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-1/2 start-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="search"
+                      value={pageSearch}
+                      onChange={(e) => setPageSearch(e.target.value)}
+                      placeholder={t.searchPagesPlaceholder}
+                      className="w-44 rounded-xl border border-slate-200 bg-slate-50/70 py-1.5 pe-2.5 ps-8 text-xs outline-hidden focus:border-indigo-500 focus:bg-white sm:w-52"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedPageIds((prev) =>
+                        prev.length === filteredPages.length
+                          ? []
+                          : filteredPages.map((p) => p.id)
+                      )
+                    }
+                    className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    {selectedPageIds.length === filteredPages.length &&
+                    filteredPages.length > 0
+                      ? t.clearSelection
+                      : t.selectAll}
+                  </button>
+
+                  {selectedPageIds.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={bulkDeleting}
+                      onClick={handleBulkDeleteSelected}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60"
+                    >
+                      {bulkDeleting ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {t.deleteSelected} ({selectedPageIds.length})
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleAutoRenumber}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Hash className="h-3.5 w-3.5 text-indigo-600" />
+                    <span>{t.autoRenumber}</span>
+                  </button>
+                </div>
               )}
             </div>
 
@@ -694,10 +788,17 @@ export default function PagesManagerPage() {
               </p>
             ) : (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-                {pages.map((page, idx) => (
+                {filteredPages.map((page) => {
+                  const idx = pages.findIndex((p) => p.id === page.id);
+                  const isSelected = selectedPageIds.includes(page.id);
+                  return (
                   <div
                     key={page.id}
-                    className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50/50"
+                    className={`flex flex-col overflow-hidden rounded-xl border transition ${
+                      isSelected
+                        ? 'border-indigo-500 bg-indigo-50/30 ring-2 ring-indigo-500/20'
+                        : 'border-slate-200 bg-slate-50/50'
+                    }`}
                   >
                     <div className="relative aspect-square bg-white">
                       <img
@@ -708,6 +809,13 @@ export default function PagesManagerPage() {
                       <span className="absolute top-2 start-2 rounded-lg bg-slate-900/80 px-2 py-0.5 text-xs font-extrabold text-white">
                         #{page.pageNumber}
                       </span>
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectPage(page.id)}
+                        aria-label={`Select page ${page.pageNumber}`}
+                        className="absolute top-2 end-2 h-4 w-4 cursor-pointer rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
                     </div>
 
                     <div className="flex flex-1 flex-col justify-between gap-2 border-t border-slate-200 bg-white p-3">
@@ -736,6 +844,14 @@ export default function PagesManagerPage() {
                         </div>
 
                         <div className="flex items-center gap-1">
+                          <Link
+                            to={`/view?book=${encodeURIComponent(selectedBook.slug)}&page=${page.pageNumber}`}
+                            target="_blank"
+                            title={t.openInViewer}
+                            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </Link>
                           <button
                             type="button"
                             onClick={() => openSingleModal(page)}
@@ -754,7 +870,8 @@ export default function PagesManagerPage() {
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

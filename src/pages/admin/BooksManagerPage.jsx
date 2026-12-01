@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeftRight,
@@ -10,6 +10,7 @@ import {
   Loader2,
   Plus,
   QrCode,
+  Search,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -38,6 +39,20 @@ export default function BooksManagerPage() {
   const [saving, setSaving] = useState(false);
   const [deletingBook, setDeletingBook] = useState(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all'); // all | published | draft
+
+  const filteredBooks = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return books.filter((b) => {
+      if (statusFilter === 'published' && !b.isPublished) return false;
+      if (statusFilter === 'draft' && b.isPublished) return false;
+      if (!q) return true;
+      return (
+        b.title?.toLowerCase().includes(q) || b.slug?.toLowerCase().includes(q)
+      );
+    });
+  }, [books, searchTerm, statusFilter]);
 
   const loadBooks = useCallback(async () => {
     if (!isFirebaseConfigured) {
@@ -140,7 +155,7 @@ export default function BooksManagerPage() {
 
   const handleTogglePageNav = async (book) => {
     try {
-      const nextVal = !Boolean(book.allowPageNav);
+      const nextVal = !book.allowPageNav;
       await updateBook(book.id, {
         title: book.title,
         slug: book.slug,
@@ -254,8 +269,46 @@ export default function BooksManagerPage() {
           </button>
         </div>
       ) : (
-        <div className="space-y-3">
-          {books.map((book, idx) => (
+        <div className="space-y-4">
+          {/* Search & Status Filters */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+            <div className="relative w-full sm:w-72">
+              <Search className="pointer-events-none absolute top-1/2 start-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder={t.searchBooksPlaceholder}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/60 py-2 pe-3 ps-9 text-xs font-semibold outline-hidden focus:border-indigo-500 focus:bg-white"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {[
+                { id: 'all', label: t.filterAll },
+                { id: 'published', label: t.filterPublished },
+                { id: 'draft', label: t.filterDraft },
+              ].map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setStatusFilter(pill.id)}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                    statusFilter === pill.id
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {filteredBooks.map((book) => {
+              const idx = books.findIndex((b) => b.id === book.id);
+              return (
             <div
               key={book.id}
               className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:flex-row sm:items-center"
@@ -397,7 +450,9 @@ export default function BooksManagerPage() {
                 </button>
               </div>
             </div>
-          ))}
+              );
+            })}
+          </div>
         </div>
       )}
 

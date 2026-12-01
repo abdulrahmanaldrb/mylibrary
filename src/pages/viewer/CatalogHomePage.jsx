@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { BookOpen, ExternalLink, Palette, QrCode, ShieldCheck } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { BookOpen, ExternalLink, Palette, QrCode, Search, ShieldCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import LanguageToggle from '../../components/LanguageToggle';
 import SetupNotice from '../../components/SetupNotice';
@@ -11,6 +11,17 @@ export default function CatalogHomePage() {
   const { t } = useLanguage();
   const [books, setBooks] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
+
+  const filteredBooks = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return books;
+    return books.filter(
+      (b) =>
+        b.title?.toLowerCase().includes(q) ||
+        b.description?.toLowerCase().includes(q)
+    );
+  }, [books, searchTerm]);
 
   useEffect(() => {
     let active = true;
@@ -86,9 +97,23 @@ export default function CatalogHomePage() {
 
         {/* Published Books Grid */}
         <section className="mt-10">
-          <h3 className="mb-5 text-xl font-extrabold text-slate-900">
-            {t.publishedBooksTitle}
-          </h3>
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-xl font-extrabold text-slate-900">
+              {t.publishedBooksTitle}
+            </h3>
+            {books.length > 0 && (
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute top-1/2 start-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder={t.searchBooksPlaceholder}
+                  className="w-full rounded-2xl border border-amber-200 bg-white py-2 pe-3.5 ps-10 text-xs font-semibold text-slate-800 shadow-2xs outline-hidden focus:border-orange-400"
+                />
+              </div>
+            )}
+          </div>
 
           {loading ? (
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -103,14 +128,14 @@ export default function CatalogHomePage() {
                 </div>
               ))}
             </div>
-          ) : books.length === 0 ? (
+          ) : filteredBooks.length === 0 ? (
             <div className="rounded-3xl border-2 border-dashed border-amber-200 bg-white/80 p-12 text-center">
               <BookOpen className="mx-auto h-10 w-10 text-amber-400" />
               <p className="mt-3 text-sm font-bold text-slate-600">{t.noBooksYet}</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              {books.map((book) => {
+              {filteredBooks.map((book) => {
                 const coverSrc = buildImageKitUrl(book.coverUrl, {
                   width: 650,
                   quality: 85,
