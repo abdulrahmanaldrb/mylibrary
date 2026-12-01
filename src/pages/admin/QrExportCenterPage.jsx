@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
+import { saveAs } from 'file-saver';
 import {
   AlertTriangle,
   Check,
   Copy,
   Download,
   FileArchive,
+  FileText,
+  Link2,
   Loader2,
   Printer,
   QrCode,
@@ -173,11 +176,24 @@ export default function QrExportCenterPage() {
   const [zipProgress, setZipProgress] = useState({ current: 0, total: 0 });
   const [preparingPrint, setPreparingPrint] = useState(false);
   const [printItems, setPrintItems] = useState([]);
+  const [copiedAllLinks, setCopiedAllLinks] = useState(false);
+  const [showLinksPanel, setShowLinksPanel] = useState(false);
 
   const selectedBook = useMemo(
     () => books.find((b) => b.id === selectedBookId) || null,
     [books, selectedBookId]
   );
+
+  const allLinksText = useMemo(() => {
+    if (!selectedBook || pages.length === 0) return '';
+    return [...pages]
+      .sort((a, b) => a.pageNumber - b.pageNumber)
+      .map((p) => {
+        const url = buildViewerUrl(baseOrigin, selectedBook.slug, p.pageNumber);
+        return `page ${p.pageNumber}\n${url}`;
+      })
+      .join('\n\n');
+  }, [selectedBook, pages, baseOrigin]);
 
   useEffect(() => {
     let active = true;
@@ -295,6 +311,33 @@ export default function QrExportCenterPage() {
     } finally {
       setPreparingPrint(false);
     }
+  };
+
+  const handleCopyAllLinks = async () => {
+    if (!allLinksText) return;
+    try {
+      await navigator.clipboard.writeText(allLinksText);
+      setCopiedAllLinks(true);
+      toast.success(
+        lang === 'ar'
+          ? `تم نسخ روابط ${pages.length} صفحة`
+          : `Copied ${pages.length} page links`
+      );
+      setTimeout(() => setCopiedAllLinks(false), 2000);
+    } catch {
+      toast.error('Copy failed');
+    }
+  };
+
+  const handleExportLinksTxt = () => {
+    if (!selectedBook || !allLinksText) return;
+    const blob = new Blob([allLinksText], { type: 'text/plain;charset=utf-8' });
+    saveAs(blob, `${selectedBook.slug}-qr-links.txt`);
+    toast.success(
+      lang === 'ar'
+        ? 'تم تصدير ملف الروابط النصي'
+        : 'Links TXT file exported'
+    );
   };
 
   return (
@@ -455,6 +498,65 @@ export default function QrExportCenterPage() {
           )}
         </div>
       </div>
+
+      {/* Batch Links Export & Copy Bar */}
+      {selectedBook && pages.length > 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Link2 className="h-4 w-4 text-indigo-600" />
+              <span className="text-xs font-extrabold text-slate-800">
+                {lang === 'ar'
+                  ? `روابط جميع الصفحات (${pages.length})`
+                  : `All Page Links (${pages.length})`}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyAllLinks}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-indigo-700"
+              >
+                {copiedAllLinks ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                <span>{t.copyAllLinks}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportLinksTxt}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-2xs transition hover:bg-slate-50"
+              >
+                <FileText className="h-3.5 w-3.5 text-emerald-600" />
+                <span>{t.exportLinksTxt}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowLinksPanel((v) => !v)}
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-100"
+              >
+                {t.showLinksList}
+              </button>
+            </div>
+          </div>
+
+          {showLinksPanel && (
+            <textarea
+              readOnly
+              dir="ltr"
+              rows={Math.min(14, Math.max(5, pages.length * 2))}
+              value={allLinksText}
+              onClick={(e) => e.currentTarget.select()}
+              className="mt-3 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-700 outline-hidden focus:border-indigo-400"
+            />
+          )}
+        </div>
+      )}
 
       {/* QR Codes Grid */}
       {loading ? (
